@@ -2,6 +2,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 
+from redis.exceptions import RedisError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
@@ -42,6 +43,11 @@ _GITHUB_WEBHOOK_LIMIT = 300
 _GENERAL_LIMIT = 300
 _UNAUTHENTICATED_LIMIT = 60
 _WINDOW_SECONDS = 60
+
+# Sondas de orquestrador/monitor (Render, UptimeRobot) chegam a cada poucos segundos,
+# 24/7: registrá-las em `/metrics` gastava ~6 comandos Redis por sonda e esgotou a cota
+# mensal do Upstash free em ~4 dias (ADR-077), sem dizer nada sobre o uso real da API.
+_UNMETERED_PATHS = {"/health", "/health/ready"}
 
 
 class RequestIDMiddleware(BaseHTTPMiddleware):
@@ -112,14 +118,23 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         # `scope["route"]` só existe depois que o roteamento (dentro de `call_next`)
         # casou uma rota — é o template (`/workspaces/{workspace_id}/issues`), não o
         # path com IDs reais, o agrupamento certo para métricas por endpoint.
+        if request.url.path in _UNMETERED_PATHS:
+            return response
+
         route = request.scope.get("route")
         route_template = getattr(route, "path", None) if route is not None else None
-        await record_request(
-            method=request.method,
-            route_template=route_template,
-            status_code=response.status_code,
-            duration_ms=duration_ms,
-        )
+        try:
+            await record_request(
+                method=request.method,
+                route_template=route_template,
+                status_code=response.status_code,
+                duration_ms=duration_ms,
+            )
+        except RedisError as exc:
+            # Métrica é observabilidade, não parte da resposta: com o Redis fora (ou a
+            # cota do plano estourada, ADR-077), derrubar a requisição com 500 transforma
+            # uma falha de telemetria em indisponibilidade total da API.
+            logger.warning("metrics_record_failed", error=str(exc))
         return response
 
 

@@ -49,7 +49,8 @@ próprios do Render deployados via `render.yaml` em sessão anterior — o
 Postgres free do Render havia expirado (`Suspended by Render`, limite de 30
 dias no free tier), o que deixava o backend em produção incapaz de conectar
 ao banco. A Parte 2 migrou `DATABASE_URL`/`REDIS_URL` para Supabase/Upstash
-(que não expiram) em vez de criar serviços do zero.
+(sem a expiração de 30 dias do Render — mas ambos têm limites próprios do free:
+ver "Incidente 2026-10-30" abaixo) em vez de criar serviços do zero.
 
 1. **Supabase** — projeto `flowdesk` criado (região West US/Oregon, Data API
    desabilitada — o backend fala com o Postgres direto via SQLAlchemy/asyncpg,
@@ -89,7 +90,7 @@ ao banco. A Parte 2 migrou `DATABASE_URL`/`REDIS_URL` para Supabase/Upstash
 |---|---|
 | URL pública do backend (Render) | `https://flowdesk-backend-ngcl.onrender.com` |
 | Connection string Postgres (Supabase) | só no painel do Render — não registrada aqui (session pooler, `aws-0-us-west-2.pooler.supabase.com:5432`) |
-| URL Redis (Upstash) | só no painel do Render — não registrada aqui (`guided-grizzly-87434.upstash.io:6379`, TLS) |
+| URL Redis (Upstash) | só no painel do Render — não registrada aqui (`brief-mink-235501.upstash.io:6379`, TLS, banco `flowdesk-redis` em Oregon; o `guided-grizzly-87434` da Parte 2 não existe mais) |
 | `VITE_API_URL` (Vercel) | `/api/v1` — relativo, via proxy da Vercel (ADR-063). Antes: `https://flowdesk-backend-ngcl.onrender.com/api/v1` |
 | Domínio final | `https://flowdesk.eduardoaholmer.dev` — ativo, SSL válido |
 | CNAME (Vercel → Namecheap) | Host `flowdesk` → `d992bf47352c080b.vercel-dns-017.com.` |
@@ -179,7 +180,10 @@ o Google/GitHub.
 - **URL**: `https://flowdesk-backend-ngcl.onrender.com/health/ready`. Usa
   `/health/ready` (não `/health`) para que o ping também toque Postgres
   (Supabase) e Redis (Upstash): o Supabase free pausa o projeto após 7 dias
-  sem atividade. Custo: ~9 mil requisições/mês, dentro dos limites free.
+  sem atividade. Custo: ~9 mil requisições/mês e ~1 comando Redis por ping
+  (sondas de health não entram em `/metrics` desde o ADR-077).
+- **Não confundir com o health check do Render** (Settings → Health Checks),
+  que fica em `/health` — ver incidente abaixo.
 - **Horas do Render**: um serviço acordado 24/7 consome ~744 h/mês, dentro das
   750 h/mês do free tier — não sobra margem para um segundo serviço free
   acordado o tempo todo.
@@ -283,3 +287,41 @@ reserializam o JSON quebram o HMAC. As quatro variáveis vão no `backend/.env`
 
 Operação (reenvio de entregas falhas, expurgo, rotação de segredos):
 `docs/11-production-runbook.md` §11.
+
+## Incidente 2026-10-30 → 2026-12-08: demo fora do ar (ADR-077)
+
+**Sintoma**: front na Vercel respondendo, `/api/*` em timeout. Render →
+Events com `Instance failed ... Exited with status 1` em rajadas desde 09/11;
+logs com `asyncpg.exceptions.InternalServerError: (ENOTFOUND) tenant/user
+postgres.<ref> not found` no `alembic upgrade head` do boot — é o erro do pooler
+do Supabase quando o projeto está pausado.
+
+**Cadeia de causas** (confirmada pelos e-mails de Upstash/Render/UptimeRobot/Supabase):
+
+1. 26/10 — keep-alive do UptimeRobot passa a manter o backend acordado 24/7.
+2. Com o serviço sempre acordado, o health check do **Render** (`/health/ready`,
+   a cada poucos segundos) roda o tempo todo. Cada sonda gastava ~7 comandos
+   Redis: 1 `PING` do readiness + ~6 do pipeline de `/metrics` no
+   `AccessLogMiddleware`.
+3. ~29/10 — Upstash avisa 90% e depois 100% dos 500 mil comandos/mês do free.
+   Com a cota estourada, `record_request` levanta `ResponseError` e **toda**
+   requisição vira 500, inclusive o health check.
+4. 30/10 — Render: `HTTP health check failed with status code 500`, instância
+   derrubada; UptimeRobot: `Monitor is DOWN`.
+5. Sem nenhuma consulta chegando ao Postgres, o Supabase pausa o projeto após
+   7 dias. A partir daí o boot falha no `alembic` mesmo com a cota do Upstash
+   renovada.
+
+**Correção**:
+
+- Supabase → projeto `flowdesk` → **Resume project** (pode ser retomado pelo
+  painel até 11/12/2027; depois disso só restam os backups para download).
+- Render → Settings → Health Checks → Health Check Path = `/health` (liveness,
+  sem Redis/Postgres). Feito no painel em 2026-12-08; `render.yaml` atualizado
+  só como referência (Blueprint com Auto Sync desligado, ver acima).
+- Código (ADR-077): `/health` e `/health/ready` não entram em `/metrics`, e
+  falha ao gravar métrica vira `metrics_record_failed` no log em vez de 500.
+
+**Se cair de novo**: Render → Logs. `tenant/user ... not found` = Supabase
+pausado (Resume project). `max requests limit exceeded` = cota do Upstash
+(Usage no console; renova no dia 1º).

@@ -1785,3 +1785,16 @@ Migration puramente aditiva (`actor_id` passa de `NOT NULL` para `NULL`, coluna 
 - Frontend: `tsc`/`eslint`/`prettier`, `vitest` e `npm run build` verdes.
 
 **Pendências (manuais, do dono das contas)**: criar o GitHub App, preencher as quatro variáveis no Render e seguir a validação de `DEPLOY.md` → "Integração com GitHub" → passo 3. Dois pontos só se provam com o GitHub real: que o rewrite da Vercel repassa corpo e cabeçalhos sem alteração (o HMAC do `ping` reenviado confirma), e que o GitHub devolve o `state` no retorno da instalação com autorização de usuário.
+
+## ADR-077 — Sondas de health fora de `/metrics`; falha de métrica não derruba a requisição
+
+**Contexto**: a demo ficou fora do ar de 30/10 a 08/12/2026 (detalhes em `DEPLOY.md`, "Incidente 2026-10-30"). Com o keep-alive do UptimeRobot mantendo o backend acordado 24/7, o health check do Render em `/health/ready` passou a rodar a cada poucos segundos sem parar. O `AccessLogMiddleware` registrava cada sonda em `/metrics` (pipeline Redis de ~6 comandos), e a cota de 500 mil comandos/mês do Upstash free acabou em ~4 dias. A partir daí `record_request` levantava erro em toda requisição, e a API inteira (inclusive o health check) respondia 500. O Render derrubou a instância e, sem tráfego no Postgres, o Supabase free pausou o projeto 7 dias depois.
+
+**Decisão**:
+1. `AccessLogMiddleware` não registra métrica para `/health` e `/health/ready`. Sonda de orquestrador/monitor não é uso da API, e era o grosso do volume.
+2. `RedisError` ao gravar métrica é logado (`metrics_record_failed`, WARNING) e a resposta segue. Métrica é observabilidade: perdê-la não pode custar a disponibilidade da API. A captura é restrita a `RedisError`, não `Exception` genérica (CLAUDE.md §7).
+3. Health check do Render em `/health` (liveness), não `/health/ready`. Com uma instância só, tirar a instância do ar porque uma dependência externa falhou não recupera nada, e a sonda frequente não deve gastar cota de Redis/Postgres. O UptimeRobot continua em `/health/ready` a cada 5 min, o que basta para o Supabase não pausar (~1 comando Redis por ping).
+
+**Alternativas descartadas**: (a) plano pago do Upstash (pay-as-you-go): resolve a cota, mas mantém o desperdício e o modo de falha "telemetria derruba a API"; (b) desligar o keep-alive: volta o cold start de ~1 min no login social e deixa o Supabase pausar de novo após 7 dias sem visitas.
+
+**Não alterado**: o rate limit (`RateLimitMiddleware`) continua falhando fechado se o Redis cair. Ali o Redis faz parte da segurança das rotas de autenticação, e liberar sem limite seria pior que responder erro.
