@@ -1,4 +1,6 @@
+import pytest
 from httpx import AsyncClient
+from redis.exceptions import ResponseError
 
 
 async def test_health_returns_ok(client: AsyncClient) -> None:
@@ -60,7 +62,7 @@ async def test_unknown_route_returns_standard_error_envelope(client: AsyncClient
 
 async def test_metrics_counts_requests_grouped_by_route_template(client: AsyncClient) -> None:
     for _ in range(3):
-        await client.get("/health")
+        await client.get("/version")
 
     response = await client.get("/metrics")
 
@@ -68,7 +70,7 @@ async def test_metrics_counts_requests_grouped_by_route_template(client: AsyncCl
     endpoints = {
         f"{entry['method']} {entry['route']}": entry for entry in response.json()["endpoints"]
     }
-    entry = endpoints["GET /health"]
+    entry = endpoints["GET /version"]
     assert entry["request_count"] >= 3
     assert entry["latency_p95_ms"] is not None
     assert entry["latency_p95_ms"] >= 0
@@ -98,3 +100,29 @@ async def test_cors_rejects_lookalike_non_vercel_origin(client: AsyncClient) -> 
     response = await client.get("/health", headers={"Origin": "https://evil.com/.vercel.app"})
 
     assert "access-control-allow-origin" not in response.headers
+
+
+async def test_metrics_ignores_health_probes(client: AsyncClient) -> None:
+    """Sondas do Render/UptimeRobot a cada poucos segundos esgotaram a cota do Redis
+    quando eram registradas como métrica (ADR-068)."""
+    await client.get("/health")
+    await client.get("/health/ready")
+
+    response = await client.get("/metrics")
+
+    routes = {entry["route"] for entry in response.json()["endpoints"]}
+    assert "/health" not in routes
+    assert "/health/ready" not in routes
+
+
+async def test_request_succeeds_when_metrics_recording_fails(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def failing_record_request(**_: object) -> None:
+        raise ResponseError("max requests limit exceeded")
+
+    monkeypatch.setattr("src.core.middleware.record_request", failing_record_request)
+
+    response = await client.get("/version")
+
+    assert response.status_code == 200
