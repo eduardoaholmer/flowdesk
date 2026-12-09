@@ -104,7 +104,7 @@ async def test_cors_rejects_lookalike_non_vercel_origin(client: AsyncClient) -> 
 
 async def test_metrics_ignores_health_probes(client: AsyncClient) -> None:
     """Sondas do Render/UptimeRobot a cada poucos segundos esgotaram a cota do Redis
-    quando eram registradas como métrica (ADR-068)."""
+    quando eram registradas como métrica (ADR-077)."""
     await client.get("/health")
     await client.get("/health/ready")
 

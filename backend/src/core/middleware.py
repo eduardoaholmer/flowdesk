@@ -43,7 +43,7 @@ _WINDOW_SECONDS = 60
 
 # Sondas de orquestrador/monitor (Render, UptimeRobot) chegam a cada poucos segundos,
 # 24/7: registrá-las em `/metrics` gastava ~6 comandos Redis por sonda e esgotou a cota
-# mensal do Upstash free em ~4 dias (ADR-068), sem dizer nada sobre o uso real da API.
+# mensal do Upstash free em ~4 dias (ADR-077), sem dizer nada sobre o uso real da API.
 _UNMETERED_PATHS = {"/health", "/health/ready"}
 
 
@@ -129,7 +129,7 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
             )
         except RedisError as exc:
             # Métrica é observabilidade, não parte da resposta: com o Redis fora (ou a
-            # cota do plano estourada, ADR-068), derrubar a requisição com 500 transforma
+            # cota do plano estourada, ADR-077), derrubar a requisição com 500 transforma
             # uma falha de telemetria em indisponibilidade total da API.
             logger.warning("metrics_record_failed", error=str(exc))
         return response

@@ -34,7 +34,7 @@ services:
     dockerCommand: sh render_start.sh
     # Liveness (`/health`), não readiness: o Render sonda a cada poucos segundos e
     # `/health/ready` gasta Redis/Postgres a cada sonda — esgotou a cota do Upstash
-    # free e derrubou a demo (ADR-068). Com uma instância só, tirar a instância do ar
+    # free e derrubou a demo (ADR-077). Com uma instância só, tirar a instância do ar
     # porque o banco externo falhou não recupera nada. O keep-alive do UptimeRobot
     # continua em `/health/ready` (5 min) para manter o Supabase ativo.
     healthCheckPath: /health

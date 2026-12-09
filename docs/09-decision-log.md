@@ -1484,7 +1484,7 @@ Hardening de rate limit por rota (mesma sprint, gap independente encontrado ao r
 
 **Pendências**: com o proxy validado em produção (ADR-063), os cookies de auth podem voltar a `SameSite=Strict` e `CORS_ORIGINS` no Render pode ficar só com o domínio final. Rate limit por IP continua usando o IP do proxy (Uvicorn sem `--forwarded-allow-ips`) — exige confirmar em produção qual posição de `X-Forwarded-For` é confiável depois de Vercel + Render.
 
-## ADR-068 — Sondas de health fora de `/metrics`; falha de métrica não derruba a requisição
+## ADR-077 — Sondas de health fora de `/metrics`; falha de métrica não derruba a requisição
 
 **Contexto**: a demo ficou fora do ar de 30/10 a 08/12/2026 (detalhes em `DEPLOY.md`, "Incidente 2026-10-30"). Com o keep-alive do UptimeRobot mantendo o backend acordado 24/7, o health check do Render em `/health/ready` passou a rodar a cada poucos segundos sem parar. O `AccessLogMiddleware` registrava cada sonda em `/metrics` (pipeline Redis de ~6 comandos), e a cota de 500 mil comandos/mês do Upstash free acabou em ~4 dias. A partir daí `record_request` levantava erro em toda requisição, e a API inteira (inclusive o health check) respondia 500. O Render derrubou a instância e, sem tráfego no Postgres, o Supabase free pausou o projeto 7 dias depois.
 

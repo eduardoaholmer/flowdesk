@@ -181,7 +181,7 @@ o Google/GitHub.
   `/health/ready` (não `/health`) para que o ping também toque Postgres
   (Supabase) e Redis (Upstash): o Supabase free pausa o projeto após 7 dias
   sem atividade. Custo: ~9 mil requisições/mês e ~1 comando Redis por ping
-  (sondas de health não entram em `/metrics` desde o ADR-068).
+  (sondas de health não entram em `/metrics` desde o ADR-077).
 - **Não confundir com o health check do Render** (Settings → Health Checks),
   que fica em `/health` — ver incidente abaixo.
 - **Horas do Render**: um serviço acordado 24/7 consome ~744 h/mês, dentro das
@@ -189,7 +189,7 @@ o Google/GitHub.
   acordado o tempo todo.
 - Alternativa sem keep-alive: plano pago do Render (Starter), que não dorme.
 
-## Incidente 2026-10-30 → 2026-12-08: demo fora do ar (ADR-068)
+## Incidente 2026-10-30 → 2026-12-08: demo fora do ar (ADR-077)
 
 **Sintoma**: front na Vercel respondendo, `/api/*` em timeout. Render →
 Events com `Instance failed ... Exited with status 1` em rajadas desde 09/11;
@@ -220,7 +220,7 @@ do Supabase quando o projeto está pausado.
 - Render → Settings → Health Checks → Health Check Path = `/health` (liveness,
   sem Redis/Postgres). Feito no painel em 2026-12-08; `render.yaml` atualizado
   só como referência (Blueprint com Auto Sync desligado, ver acima).
-- Código (ADR-068): `/health` e `/health/ready` não entram em `/metrics`, e
+- Código (ADR-077): `/health` e `/health/ready` não entram em `/metrics`, e
   falha ao gravar métrica vira `metrics_record_failed` no log em vez de 500.
 
 **Se cair de novo**: Render → Logs. `tenant/user ... not found` = Supabase
