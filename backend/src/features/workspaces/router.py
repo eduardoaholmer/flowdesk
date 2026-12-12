@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Query, status
 
-from src.core.authorization import require_permission
+from src.core.authorization import require_full_account, require_permission
 from src.core.dependencies import get_current_user
 from src.core.permissions import Permission
 from src.core.schemas import CollectionEnvelope, DataEnvelope, PaginationMeta
@@ -31,7 +31,7 @@ invitations_router = APIRouter(prefix="/invitations", tags=["invitations"])
 )
 async def create_workspace(
     payload: WorkspaceCreateRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_full_account),
     service: WorkspaceService = Depends(get_workspace_service),
 ) -> DataEnvelope[WorkspaceResponse]:
     workspace = await service.create(current_user, payload)
@@ -238,7 +238,7 @@ async def preview_invitation(
 @invitations_router.post("/{token}/accept", response_model=DataEnvelope[WorkspaceMemberResponse])
 async def accept_invitation(
     token: str,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_full_account),
     service: InvitationService = Depends(get_invitation_service),
 ) -> DataEnvelope[WorkspaceMemberResponse]:
     member = await service.accept(current_user, token)

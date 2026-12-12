@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.db import get_db_session
 from src.core.dependencies import get_current_user
-from src.core.exceptions import PermissionDeniedError
+from src.core.exceptions import DemoActionNotAllowedError, PermissionDeniedError
 from src.core.logging import get_logger
 from src.core.permissions import Permission
 from src.core.security import CurrentUser
@@ -102,6 +102,20 @@ ROLE_PERMISSIONS: dict[WorkspaceRole, frozenset[Permission]] = {
     ),
 }
 
+# Ações que nenhum membro de um sandbox da demo pública executa, seja qual for o
+# papel (inclusive OWNER) ou override (ADR-078, Decisão 5): cada uma quebraria a
+# premissa de que o sandbox nasce e morre inteiro — gente real entrando num workspace
+# que será apagado, instalação do GitHub presa a ele, beco sem saída sem workspace,
+# arquivo que a limpeza não apaga.
+DEMO_RESTRICTED_PERMISSIONS: frozenset[Permission] = frozenset(
+    {
+        Permission.WORKSPACE_INVITE,
+        Permission.WORKSPACE_MANAGE_INTEGRATIONS,
+        Permission.WORKSPACE_DELETE,
+        Permission.ATTACHMENT_CREATE,
+    }
+)
+
 # Hierarquia dos papéis, usada só para "não conceder acima do próprio papel"
 # (`PermissionService.can_grant_role`) — a matriz acima continua sendo a única
 # fonte do que cada papel pode fazer.
@@ -163,6 +177,7 @@ class PermissionService:
         resource_owner_id: uuid.UUID | None = None,
         granted_overrides: frozenset[Permission] = frozenset(),
         revoked_overrides: frozenset[Permission] = frozenset(),
+        is_demo_workspace: bool = False,
     ) -> bool:
         """`granted_overrides`/`revoked_overrides` (Sprint 9.3, ADR-058) — o
         conjunto de `PermissionOverride` já resolvido para `member.role` neste
@@ -170,7 +185,12 @@ class PermissionService:
         fallback de posse abaixo: se o workspace desligou `comment.delete` para
         `MEMBER`, a intenção é remover a ação por completo, inclusive sobre o
         próprio recurso — não apenas sobre o de terceiros.
+
+        `is_demo_workspace` (ADR-078) vem antes de tudo: num sandbox da demo,
+        `DEMO_RESTRICTED_PERMISSIONS` são negadas para qualquer papel e override.
         """
+        if is_demo_workspace and permission in DEMO_RESTRICTED_PERMISSIONS:
+            return False
         if permission in revoked_overrides:
             return False
         if permission in granted_overrides or permission in ROLE_PERMISSIONS[member.role]:
@@ -189,6 +209,7 @@ class PermissionService:
         resource_owner_id: uuid.UUID | None = None,
         granted_overrides: frozenset[Permission] = frozenset(),
         revoked_overrides: frozenset[Permission] = frozenset(),
+        is_demo_workspace: bool = False,
     ) -> None:
         if self.can(
             member=member,
@@ -196,8 +217,19 @@ class PermissionService:
             resource_owner_id=resource_owner_id,
             granted_overrides=granted_overrides,
             revoked_overrides=revoked_overrides,
+            is_demo_workspace=is_demo_workspace,
         ):
             return
+        if is_demo_workspace and permission in DEMO_RESTRICTED_PERMISSIONS:
+            # Código próprio, não o `permission_denied` genérico: aqui não é o papel
+            # que falta, e o frontend precisa poder dizer isso ao visitante.
+            logger.info(
+                "demo_action_denied",
+                user_id=str(member.user_id),
+                workspace_id=str(member.workspace_id),
+                permission=permission.value,
+            )
+            raise DemoActionNotAllowedError()
         logger.warning(
             "permission_denied",
             user_id=str(member.user_id),
@@ -226,6 +258,7 @@ class PermissionService:
             resource_owner_id=resource_owner_id,
             granted_overrides=context.granted_overrides,
             revoked_overrides=context.revoked_overrides,
+            is_demo_workspace=context.workspace.is_demo,
         )
 
     def can_manage_member(self, *, actor_role: WorkspaceRole, target_role: WorkspaceRole) -> bool:
@@ -317,3 +350,18 @@ def require_permission(permission: Permission) -> Callable[..., Awaitable[Worksp
         return context.member
 
     return _require_permission
+
+
+async def require_full_account(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CurrentUser:
+    """Dependency das ações sem workspace no path que uma conta da demo pública não
+    executa (ADR-078, Decisão 5): criar workspace (escaparia da limpeza e das
+    restrições do sandbox) e aceitar convite (uma conta efêmera dentro de um workspace
+    real). As ações dentro de um workspace passam por `PermissionService`, com o
+    sandbox identificado pelo próprio workspace.
+    """
+    if current_user.is_demo:
+        logger.info("demo_action_denied", user_id=str(current_user.id), action="full_account")
+        raise DemoActionNotAllowedError()
+    return current_user

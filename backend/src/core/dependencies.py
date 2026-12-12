@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,8 +39,10 @@ async def get_current_user(
 
     claims = decode_access_token(credentials.credentials, settings)
     user = await user_repo.get_by_id(claims.sub)
-    if user is None:
+    # Sandbox da demo expirado (ADR-078, Decisão 3) cai no mesmo `invalid_token`: o
+    # access token pode ainda estar dentro dos seus 15 min, mas a conta não vale mais.
+    if user is None or user.is_demo_expired(datetime.now(UTC)):
         raise InvalidTokenError()
 
     user_id_ctx.set(str(user.id))
-    return CurrentUser(id=user.id, email=user.email, name=user.name)
+    return CurrentUser(id=user.id, email=user.email, name=user.name, is_demo=user.is_demo)

@@ -74,6 +74,17 @@ class InvalidTokenError(AuthenticationError):
     message = "Token inválido ou expirado."
 
 
+class DemoActionNotAllowedError(PermissionDeniedError):
+    """Ação bloqueada no sandbox da demo pública (ADR-078, Decisão 5) — não é falta
+    de papel, e o `code` próprio deixa o frontend explicar isso ao visitante. Mora
+    em `core/` pelo mesmo motivo de `InvalidTokenError`: quem a levanta é a camada
+    transversal de autorização (`core/authorization.py`).
+    """
+
+    code = "demo_action_not_allowed"
+    message = "Esta ação não está disponível no ambiente de demonstração."
+
+
 def error_response(
     *, code: str, message: str, status_code: int, details: object = None
 ) -> JSONResponse:

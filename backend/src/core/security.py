@@ -28,6 +28,8 @@ class CurrentUser:
     id: uuid.UUID
     email: str
     name: str
+    # Conta do sandbox da demo pública (ADR-078) — lida por `require_full_account`.
+    is_demo: bool = False
 
 
 @dataclass(frozen=True)

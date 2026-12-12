@@ -800,7 +800,7 @@ O isolamento multi-tenant que já existe é o que torna isso seguro: para o back
 
 Ordem das sub-sprints: a conta demo e suas restrições (11.1) existem e são testáveis antes de qualquer rota pública criá-las (11.2). A UI (11.3) só chega depois de o contrato estar fechado.
 
-### Sprint 11.1 — M11: conta demo, expiração e restrições (planejada)
+### Sprint 11.1 — M11: conta demo, expiração e restrições (concluída)
 
 - **Objetivo**: o sistema sabe o que é uma conta e um workspace de demo, recusa a sessão depois de 24h e bloqueia as ações que um sandbox não pode fazer.
 - **Escopo (backend)**:
@@ -811,6 +811,9 @@ Ordem das sub-sprints: a conta demo e suas restrições (11.1) existem e são te
   - `demo_expires_at` em `UserResponse` (aditivo).
 - **Dependências**: nenhuma.
 - **DoD**: DoD-base + testes unitários do `PermissionService` e de expiração, contrato de cada ação bloqueada.
+  - Backend: `ruff`/`ruff format`/`mypy` limpos; 22 testes unitários novos (restrições do sandbox, `require_full_account`, expiração em `get_current_user` e em `refresh`, `open_session`, reset de senha); suíte completa 697 passed (MinIO/MailHog fora deste ambiente); ciclo da migration testado.
+  - O contrato de cada ação bloqueada é exercido pela Sprint 11.2, que cria o sandbox pela rota real.
+  - `docs/03-database.md` (§6.13, índice, migration 34), `docs/04-api-design.md` (§2.1, §3, §11) e `docs/07-security.md` (§8.8) atualizados.
 
 ### Sprint 11.2 — M11: `POST /demo/sessions` (planejada)
 

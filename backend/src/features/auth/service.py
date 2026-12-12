@@ -103,10 +103,18 @@ class AuthService:
         if not verify_password(password, user.password_hash):
             raise InvalidCredentialsError()
 
+        return await self.open_session(user, user_agent=user_agent, ip_address=ip_address)
+
+    async def open_session(
+        self, user: User, *, user_agent: str | None, ip_address: str | None
+    ) -> LoginResult:
+        """Abre uma `Session` para um usuário já identificado e emite o par de tokens
+        — o passo comum a login por senha, login social e demo pública (ADR-078,
+        Decisão 9). Quem chama já provou a identidade; aqui não há checagem nenhuma.
+        """
         session = await self._session_repo.create_session(
             Session(user_id=user.id, user_agent=user_agent, ip_address=ip_address)
         )
-
         refresh_token_plain, _ = await self._issue_refresh_token(session.id)
         access_token = create_access_token(user.id, self._settings)
 
@@ -147,13 +155,7 @@ class AuthService:
         profile = await client.fetch_profile(code)
         user = await self._resolve_oauth_user(profile)
 
-        session = await self._session_repo.create_session(
-            Session(user_id=user.id, user_agent=user_agent, ip_address=ip_address)
-        )
-        refresh_token_plain, _ = await self._issue_refresh_token(session.id)
-        access_token = create_access_token(user.id, self._settings)
-
-        return LoginResult(user=user, access_token=access_token, refresh_token=refresh_token_plain)
+        return await self.open_session(user, user_agent=user_agent, ip_address=ip_address)
 
     async def _resolve_oauth_user(self, profile: OAuthProfile) -> User:
         identity = await self._oauth_identity_repo.get_by_provider_identity(
@@ -213,13 +215,21 @@ class AuthService:
             await self._session_repo.revoke_session(token.session_id)
             raise InvalidRefreshTokenError()
 
-        if token.expires_at < datetime.now(UTC):
+        now = datetime.now(UTC)
+        if token.expires_at < now:
+            raise InvalidRefreshTokenError()
+
+        # Conta desativada ou sandbox da demo expirado (ADR-078, Decisão 3): sem
+        # isto, a renovação emitia um access token que `get_current_user` só
+        # recusaria na chamada seguinte.
+        user = await self._user_repo.get_by_id(token.session.user_id)
+        if user is None or user.is_demo_expired(now):
             raise InvalidRefreshTokenError()
 
         new_refresh_token_plain, new_token = await self._issue_refresh_token(token.session_id)
         await self._session_repo.revoke_refresh_token(token.id, replaced_by_id=new_token.id)
 
-        access_token = create_access_token(token.session.user_id, self._settings)
+        access_token = create_access_token(user.id, self._settings)
 
         return RefreshResult(access_token=access_token, refresh_token=new_refresh_token_plain)
 
@@ -242,7 +252,9 @@ class AuthService:
         ao contrário do convite, o token nunca é devolvido na resposta.
         """
         user = await self._user_repo.get_by_email(email)
-        if user is None:
+        # Conta da demo pública não tem senha nem caixa de entrada real (ADR-078,
+        # Decisão 4) — mesmo silêncio de "e-mail inexistente".
+        if user is None or user.is_demo:
             return
 
         await self._password_reset_repo.invalidate_active_for_user(user.id)

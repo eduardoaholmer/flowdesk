@@ -35,9 +35,16 @@ class Workspace(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
     owner_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
+    # Sandbox da demo pública (ADR-078): nulo para todo workspace real. Marca o
+    # workspace para as restrições de `PermissionService` e para a limpeza da demo.
+    demo_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     members: Mapped[list["WorkspaceMember"]] = relationship(back_populates="workspace")
     invitations: Mapped[list["Invitation"]] = relationship(back_populates="workspace")
+
+    @property
+    def is_demo(self) -> bool:
+        return self.demo_expires_at is not None
 
 
 Index(
@@ -45,6 +52,11 @@ Index(
     Workspace.slug,
     unique=True,
     postgresql_where=text("deleted_at IS NULL"),
+)
+Index(
+    "ix_workspaces_demo_expires_at",
+    Workspace.demo_expires_at,
+    postgresql_where=text("demo_expires_at IS NOT NULL"),
 )
 
 

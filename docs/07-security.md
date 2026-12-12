@@ -146,6 +146,21 @@ Os overrides do papel do chamador são resolvidos uma vez por requisição em `g
 
 Gerenciar os overrides (`GET`/`PUT .../permission-overrides`, `docs/04-api-design.md` §5.2) exige `workspace.manage_permissions`, que só `OWNER` tem — nem `ADMIN` gerencia a própria régua de permissões, mesmo já gerenciando membros e status do board, para não abrir caminho de auto-escalonamento.
 
+### 8.8 Sandbox da demo pública (Sprint 11.1, ADR-078)
+
+Antes do passo (1) de §8.7, `PermissionService.can()` confere se o workspace é um sandbox da demo (`Workspace.is_demo`, resolvido junto em `get_workspace_context`). Se for, `DEMO_RESTRICTED_PERMISSIONS` são negadas para qualquer papel, inclusive `OWNER`, e nenhum override as concede:
+
+| Permissão | Por que o sandbox não executa |
+|---|---|
+| `workspace.invite` | uma pessoa real entraria num workspace que será apagado |
+| `workspace.manage_integrations` | uma instalação real do GitHub App ficaria presa a um workspace efêmero |
+| `workspace.delete` | beco sem saída: a conta demo não cria outro workspace |
+| `attachment.create` | a limpeza apaga linhas, não arquivos, e o upload viraria hospedagem de arquivo de terceiros |
+
+`require` levanta `DemoActionNotAllowedError` (403, `demo_action_not_allowed`), subclasse de `PermissionDeniedError` com `code` próprio. O sinal é o workspace, não o usuário: a restrição protege o sandbox, seja quem for o membro. A rechecagem de `workspace.manage_integrations` no retorno do GitHub (`GitHubIntegrationService`) passa o mesmo sinal.
+
+Duas ações não têm workspace no path: criar workspace e aceitar convite. Elas usam a dependency `require_full_account` (`core/authorization.py`), que recusa conta demo (`CurrentUser.is_demo`) com o mesmo erro. Sem ela, a conta demo criaria um workspace que não é sandbox (escaparia da limpeza e das restrições) ou entraria num workspace real, e a limpeza do usuário quebraria por FK.
+
 ## 9. Isolamento entre Workspaces (multi-tenancy)
 
 Defesa em profundidade, duas camadas independentes que precisam **ambas** falhar para haver vazamento cross-tenant:

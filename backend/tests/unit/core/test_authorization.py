@@ -2,13 +2,16 @@ import uuid
 
 import pytest
 from src.core.authorization import (
+    DEMO_RESTRICTED_PERMISSIONS,
     LOCKED_PERMISSIONS,
     OWNERSHIP_OVERRIDE_PERMISSIONS,
     ROLE_PERMISSIONS,
     PermissionService,
+    require_full_account,
 )
-from src.core.exceptions import PermissionDeniedError
+from src.core.exceptions import DemoActionNotAllowedError, PermissionDeniedError
 from src.core.permissions import Permission
+from src.core.security import CurrentUser
 from src.features.workspaces.exceptions import CannotManageOwnerError
 from src.features.workspaces.models import WorkspaceMember, WorkspaceRole
 
@@ -248,3 +251,81 @@ class TestCanManageMember:
             permission_service.require_can_manage_member(
                 actor_role=WorkspaceRole.ADMIN, target_role=WorkspaceRole.OWNER
             )
+
+
+class TestDemoSandboxRestrictions:
+    """ADR-078, Decisão 5: no sandbox da demo, um punhado de ações é negado para
+    qualquer papel e override; fora dele, nada muda."""
+
+    @pytest.mark.parametrize("permission", sorted(DEMO_RESTRICTED_PERMISSIONS))
+    def test_owner_cannot_run_restricted_actions_in_a_demo_workspace(
+        self, permission_service: PermissionService, permission: Permission
+    ) -> None:
+        assert not permission_service.can(
+            member=_member(WorkspaceRole.OWNER), permission=permission, is_demo_workspace=True
+        )
+
+    def test_granted_override_does_not_lift_a_demo_restriction(
+        self, permission_service: PermissionService
+    ) -> None:
+        assert not permission_service.can(
+            member=_member(WorkspaceRole.MEMBER),
+            permission=Permission.WORKSPACE_INVITE,
+            granted_overrides=frozenset({Permission.WORKSPACE_INVITE}),
+            is_demo_workspace=True,
+        )
+
+    def test_unrestricted_actions_follow_the_matrix_in_a_demo_workspace(
+        self, permission_service: PermissionService
+    ) -> None:
+        owner = _member(WorkspaceRole.OWNER)
+
+        assert permission_service.can(
+            member=owner, permission=Permission.ISSUE_CREATE, is_demo_workspace=True
+        )
+        assert permission_service.can(
+            member=owner,
+            permission=Permission.WORKSPACE_TRANSFER_OWNERSHIP,
+            is_demo_workspace=True,
+        )
+
+    @pytest.mark.parametrize("permission", sorted(DEMO_RESTRICTED_PERMISSIONS))
+    def test_restricted_actions_stay_allowed_outside_the_demo(
+        self, permission_service: PermissionService, permission: Permission
+    ) -> None:
+        assert permission_service.can(member=_member(WorkspaceRole.OWNER), permission=permission)
+
+    def test_require_raises_the_demo_specific_error(
+        self, permission_service: PermissionService
+    ) -> None:
+        with pytest.raises(DemoActionNotAllowedError):
+            permission_service.require(
+                member=_member(WorkspaceRole.OWNER),
+                permission=Permission.WORKSPACE_DELETE,
+                is_demo_workspace=True,
+            )
+
+    def test_require_keeps_the_generic_error_for_a_missing_role_in_a_demo(
+        self, permission_service: PermissionService
+    ) -> None:
+        """Um GUEST que tenta mudar o workspace esbarra no papel, não na demo."""
+        with pytest.raises(PermissionDeniedError) as exc_info:
+            permission_service.require(
+                member=_member(WorkspaceRole.GUEST),
+                permission=Permission.WORKSPACE_UPDATE,
+                is_demo_workspace=True,
+            )
+        assert not isinstance(exc_info.value, DemoActionNotAllowedError)
+
+
+class TestRequireFullAccount:
+    async def test_rejects_a_demo_account(self) -> None:
+        demo_user = CurrentUser(id=uuid.uuid4(), email="v@demo.invalid", name="V", is_demo=True)
+
+        with pytest.raises(DemoActionNotAllowedError):
+            await require_full_account(demo_user)
+
+    async def test_returns_a_regular_account_unchanged(self) -> None:
+        user = CurrentUser(id=uuid.uuid4(), email="ada@example.com", name="Ada")
+
+        assert await require_full_account(user) is user

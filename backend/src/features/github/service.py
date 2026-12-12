@@ -261,7 +261,8 @@ class GitHubIntegrationService:
         return self._client
 
     async def _require_manage_integrations(self, intent: GitHubConnectIntent) -> None:
-        if await self._workspace_repo.get_by_id(intent.workspace_id) is None:
+        workspace = await self._workspace_repo.get_by_id(intent.workspace_id)
+        if workspace is None:
             raise WorkspaceNotFoundError()
         member = await self._workspace_repo.get_member(intent.workspace_id, intent.user_id)
         if member is None:
@@ -274,6 +275,7 @@ class GitHubIntegrationService:
             permission=Permission.WORKSPACE_MANAGE_INTEGRATIONS,
             granted_overrides=granted,
             revoked_overrides=revoked,
+            is_demo_workspace=workspace.is_demo,
         )
 
 

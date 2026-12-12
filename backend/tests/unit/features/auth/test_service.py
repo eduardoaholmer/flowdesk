@@ -10,6 +10,7 @@ from src.features.auth.exceptions import (
     InvalidPasswordResetTokenError,
     InvalidRefreshTokenError,
 )
+from src.features.auth.models import User
 from src.features.auth.schemas import RegisterRequest
 from src.features.auth.service import AuthService
 
@@ -381,3 +382,73 @@ async def test_confirm_password_reset_allows_login_with_new_password(
         "ada@example.com", "N3w!StrongPassw0rd", user_agent=None, ip_address=None
     )
     assert result.access_token
+
+
+async def _create_demo_user(
+    user_repo: FakeUserRepository, *, expires_at: datetime, email: str = "visitante@demo.invalid"
+) -> User:
+    return await user_repo.create(User(name="Visitante", email=email, demo_expires_at=expires_at))
+
+
+async def test_open_session_issues_tokens_for_an_identified_user(
+    service: AuthService, user_repo: FakeUserRepository, session_repo: FakeSessionRepository
+) -> None:
+    user = await _create_demo_user(user_repo, expires_at=datetime.now(UTC) + timedelta(hours=24))
+
+    result = await service.open_session(user, user_agent="pytest", ip_address="127.0.0.1")
+
+    assert result.user is user
+    assert result.access_token
+    session = next(iter(session_repo.sessions.values()))
+    assert session.user_id == user.id
+    assert session.user_agent == "pytest"
+
+
+async def test_refresh_keeps_working_for_an_active_demo_account(
+    service: AuthService, user_repo: FakeUserRepository
+) -> None:
+    user = await _create_demo_user(user_repo, expires_at=datetime.now(UTC) + timedelta(hours=24))
+    opened = await service.open_session(user, user_agent=None, ip_address=None)
+
+    refreshed = await service.refresh(opened.refresh_token)
+
+    assert refreshed.access_token
+
+
+async def test_refresh_rejects_an_expired_demo_account(
+    service: AuthService, user_repo: FakeUserRepository
+) -> None:
+    """O refresh token ainda vale 30 dias, mas o sandbox venceu (ADR-078, Decisão 3)."""
+    user = await _create_demo_user(user_repo, expires_at=datetime.now(UTC) + timedelta(hours=24))
+    opened = await service.open_session(user, user_agent=None, ip_address=None)
+    user.demo_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+
+    with pytest.raises(InvalidRefreshTokenError):
+        await service.refresh(opened.refresh_token)
+
+
+async def test_refresh_rejects_a_deactivated_account(
+    service: AuthService, user_repo: FakeUserRepository
+) -> None:
+    await service.register(_register_payload())
+    login_result = await service.login(
+        "ada@example.com", "Str0ng!Passw0rd", user_agent=None, ip_address=None
+    )
+    login_result.user.deleted_at = datetime.now(UTC)
+
+    with pytest.raises(InvalidRefreshTokenError):
+        await service.refresh(login_result.refresh_token)
+
+
+async def test_request_password_reset_is_silent_for_a_demo_account(
+    service: AuthService,
+    user_repo: FakeUserRepository,
+    password_reset_repo: FakePasswordResetRepository,
+    mail_sender: FakeMailSender,
+) -> None:
+    await _create_demo_user(user_repo, expires_at=datetime.now(UTC) + timedelta(hours=24))
+
+    await service.request_password_reset("visitante@demo.invalid")
+
+    assert password_reset_repo.tokens == {}
+    assert mail_sender.sent_password_resets == {}

@@ -68,6 +68,9 @@ class UserResponse(BaseModel):
     email: str
     avatar_url: str | None
     created_at: datetime
+    # Não nulo só em conta do sandbox da demo pública (ADR-078): o frontend mostra o
+    # tempo restante e esconde as ações que o sandbox não executa.
+    demo_expires_at: datetime | None = None
 
 
 class TokenResponse(BaseModel):

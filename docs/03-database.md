@@ -157,6 +157,7 @@ erDiagram
         string email UK "único case-insensitive"
         string password_hash
         string avatar_url
+        timestamptz demo_expires_at "nulo = conta real (ADR-078)"
         timestamptz created_at
         timestamptz updated_at
         timestamptz deleted_at
@@ -186,6 +187,7 @@ erDiagram
         string slug UK
         string description
         uuid owner_id FK
+        timestamptz demo_expires_at "nulo = workspace real (ADR-078)"
         timestamptz deleted_at
     }
 
@@ -415,6 +417,11 @@ Desde a Sprint 7 (ADR-012 em `docs/09-decision-log.md`), `Issue` não depende ma
 - **`activity_logs.actor_id` anulável + `actor_source`** (migration `b1ec8ae65958`) — `actor_source` (`USER`/`GITHUB`, `domain_enum`, default `USER`) diz de onde veio a mudança. `actor_id` pode ser `NULL` só em automação, quando quem agiu no GitHub não é membro conhecido: `CHECK (actor_source <> 'USER' OR actor_id IS NOT NULL)` (`ck_activity_logs_user_actor_required`, o segundo `CHECK` do schema depois do de `attachments`). Puramente aditiva: toda linha existente fica `USER` com o mesmo `actor_id`. O `downgrade` descarta atividades de automação sem autor, que o schema antigo não representa.
 - **`GitHubStatusAutomation`** (`github_status_automations`, migration `0ebd683a090e`) — regra "PR nesta situação → issues citadas neste status". Colunas `id`/`workspace_id`/`event` (`PR_DRAFT`/`PR_OPEN`/`PR_MERGED`/`PR_CLOSED`)/`target_state_id` (FK `workflow_states`, nullable = sem ação)/`created_at`/`updated_at`. Uma por evento por workspace. Sem soft delete: é configuração. A migration faz backfill dos defaults para workspaces que já tinham instalação conectada, pela mesma regra de `default_automation_targets`; os demais recebem os defaults na primeira conexão. `WorkflowStateRepository.repoint_github_automations` reaponta as regras quando um status é excluído, por referência Core à tabela, sem importar a feature `github`.
 
+### 6.13 Adições da Sprint 11.1 (Demo pública, ADR-078)
+
+- **`users.demo_expires_at` e `workspaces.demo_expires_at`** (migration `0cb44da95077`, `TIMESTAMPTZ` nullable) — marcam a conta e o workspace de um sandbox da demo pública. Nulo em toda conta e workspace real. Depois do instante gravado a sessão é recusada (`get_current_user`, `AuthService.refresh`), e a limpeza da demo apaga as linhas fisicamente (Sprint 11.2). Coluna no próprio registro, não tabela própria: os dois são lidos em todo request autenticado e em toda checagem de permissão, onde já estão carregados. `User.is_demo`/`Workspace.is_demo` e `User.is_demo_expired(now)` são derivados triviais (`CLAUDE.md` §3).
+- **Exceção à regra de soft delete (§2)**: dado de sandbox é apagado com `DELETE` físico, em ordem de dependência, porque não tem valor histórico e só ocuparia o banco (ADR-078, Decisão 6).
+
 ## 7. Cardinalidades (explícitas)
 
 | Relacionamento | Cardinalidade | Observação |
@@ -495,6 +502,7 @@ Desde a Sprint 7 (ADR-012 em `docs/09-decision-log.md`), `Issue` não depende ma
 | `github_webhook_deliveries` | PK `(delivery_id)`; `(received_at)` | idempotência das entregas; expurgo por idade (Sprint 10.2) |
 | `issue_github_links` | único `(issue_id, pull_request_id)`; `(workspace_id, pull_request_id)` | um vínculo por issue × PR e listagem por issue; achar os vínculos de um PR a cada evento (Sprint 10.3) |
 | `github_status_automations` | único `(workspace_id, event)` | uma regra por evento; `upsert` por `ON CONFLICT` (Sprint 10.4) |
+| `workspaces` | parcial `(demo_expires_at) WHERE demo_expires_at IS NOT NULL` | teto de sandboxes ativos e reserva dos expirados para a limpeza da demo; só cobre as linhas de demo (Sprint 11.1) |
 
 Todo índice composto tem `deleted_at` como parte da chave (não como filtro pós-scan) porque o soft delete filter está presente em praticamente 100% das queries de leitura — colocá-lo no índice evita scan de linhas mortas.
 
@@ -566,3 +574,4 @@ Mais 2 migrations da Sprint 19.1, encadeadas sobre a 22 (`f4c36aa63332`), pequen
 31. `5f80ea552189` — `create_issue_github_links` (Sprint 10.3/ADR-070): puramente aditiva — nova tabela `issue_github_links` (§6.11), índice único `(issue_id, pull_request_id)` e índice `(workspace_id, pull_request_id)`. Sem backfill. Ciclo `upgrade → downgrade → upgrade` testado contra Postgres real.
 32. `b1ec8ae65958` — `add_actor_source_to_activity_logs` (Sprint 10.4/ADR-070): aditiva — coluna `actor_source` com default `USER`, `actor_id` passa a aceitar `NULL`, `CHECK` de autor obrigatório para `USER`. Ciclo `upgrade → downgrade → upgrade` testado contra Postgres real.
 33. `0ebd683a090e` — `create_github_status_automations` (Sprint 10.4/ADR-070): nova tabela `github_status_automations` (§6.12) com índice único `(workspace_id, event)` e backfill dos defaults para workspaces já conectados (conferido no banco local: 55 workspaces × 4 regras). Ciclo testado.
+34. `0cb44da95077` — `add_demo_expires_at` (Sprint 11.1/ADR-078): puramente aditiva — `users.demo_expires_at` e `workspaces.demo_expires_at` (nullable) + índice parcial `ix_workspaces_demo_expires_at`. Sem backfill: toda linha existente é real. O autogenerate também propôs recriar `ix_issues_title_description_fts` (falso positivo da comparação de índice por expressão), removido da migration. Ciclo `upgrade → downgrade → upgrade` testado contra Postgres real.

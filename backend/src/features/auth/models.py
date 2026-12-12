@@ -18,9 +18,19 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
     # `AuthService.login` trata `None` como "esta conta não pode logar por senha".
     password_hash: Mapped[str | None] = mapped_column(nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(default=None)
+    # Conta do sandbox da demo pública (ADR-078): nula para toda conta real. Depois
+    # deste instante a sessão é recusada, e a limpeza da demo apaga a linha.
+    demo_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     sessions: Mapped[list["Session"]] = relationship(back_populates="user")
     oauth_identities: Mapped[list["OAuthIdentity"]] = relationship(back_populates="user")
+
+    @property
+    def is_demo(self) -> bool:
+        return self.demo_expires_at is not None
+
+    def is_demo_expired(self, now: datetime) -> bool:
+        return self.demo_expires_at is not None and self.demo_expires_at <= now
 
 
 # Único case-insensitive por função — o schema HTTP (Sprint 3+) ainda não existe
