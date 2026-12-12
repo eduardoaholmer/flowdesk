@@ -792,6 +792,55 @@ Ordem das sub-sprints: cada uma é utilizável e testável sozinha, e nenhuma au
 - **Dependências**: 10.4.
 - **DoD**: DoD-base satisfeita para a parte do repositório (E2E verde em três execuções, `tsc`/`eslint`/`prettier`/`vitest`/`build` verdes, SQL do runbook testado). A validação em produção pelo usuário fecha a sprint e o M10.
 
+## M11 — Demo pública com sandbox por visitante (planejado 2026-12-12, ADR-078)
+
+Pedido do usuário: quem chega pelo portfólio ou pelo currículo precisa experimentar o produto com dados reais em um clique, sem preencher cadastro. Conta compartilhada, conta só leitura e demo só no frontend (MSW) foram descartadas (ADR-078). Cada visitante ganha um workspace próprio, populado, que expira em 24h.
+
+O isolamento multi-tenant que já existe é o que torna isso seguro: para o backend, um sandbox é só mais um workspace. O que muda é o ciclo de vida (expira e é apagado) e um conjunto pequeno de ações bloqueadas.
+
+Ordem das sub-sprints: a conta demo e suas restrições (11.1) existem e são testáveis antes de qualquer rota pública criá-las (11.2). A UI (11.3) só chega depois de o contrato estar fechado.
+
+### Sprint 11.1 — M11: conta demo, expiração e restrições (planejada)
+
+- **Objetivo**: o sistema sabe o que é uma conta e um workspace de demo, recusa a sessão depois de 24h e bloqueia as ações que um sandbox não pode fazer.
+- **Escopo (backend)**:
+  - `users.demo_expires_at` e `workspaces.demo_expires_at` (nulos para conta real), com índice parcial no workspace.
+  - Sessão de demo expirada recusada em `get_current_user` e em `POST /auth/refresh`.
+  - Ações bloqueadas em sandbox, para qualquer papel e sem override: convidar, gerenciar integrações, excluir o workspace e enviar anexo (`DemoActionNotAllowedError`, 403 `demo_action_not_allowed`).
+  - Conta demo não cria workspace nem aceita convite (`require_full_account`).
+  - `demo_expires_at` em `UserResponse` (aditivo).
+- **Dependências**: nenhuma.
+- **DoD**: DoD-base + testes unitários do `PermissionService` e de expiração, contrato de cada ação bloqueada.
+
+### Sprint 11.2 — M11: `POST /demo/sessions` (planejada)
+
+- **Objetivo**: um clique cria um sandbox populado e devolve uma sessão pronta, com limpeza automática dos expirados.
+- **Escopo (backend)**:
+  - Feature `features/demo/`: dados do seed declarativos com datas relativas, montagem do grafo em memória (função pura) e gravação em lote pelo repository.
+  - Sessão emitida pelo `AuthService` (mesmos cookies do login), extraindo o trecho comum de login/OAuth/demo.
+  - Limpeza preguiçosa a cada criação: até 20 sandboxes expirados, `FOR UPDATE SKIP LOCKED`, delete físico em ordem de dependência.
+  - Teto de sandboxes ativos (`DEMO_MAX_ACTIVE_SANDBOXES`, `0` desliga a demo) e rate limit por IP de 20/hora.
+- **Dependências**: 11.1.
+- **DoD**: DoD-base + teste que confere a cobertura da limpeza contra todas as tabelas com FK para `workspaces`/`users`.
+
+### Sprint 11.3 — M11: `/demo`, banner e UI de sandbox (planejada)
+
+- **Objetivo**: link único para o currículo, entrada pela tela de login e um sandbox que deixa claro que é demo.
+- **Escopo (frontend)**:
+  - Rota pública `/demo`: cria a sessão e entra no workspace, ou reaproveita a sessão que já existe.
+  - Botão "Explorar a demo" na tela de login.
+  - Banner fixo com o tempo restante e "Sair da demo".
+  - Controles das ações bloqueadas escondidos no sandbox (só UX: a regra real é do backend).
+- **Dependências**: 11.2.
+- **DoD**: DoD-base + QA em navegador real, inclusive 390px.
+
+### Sprint 11.4 — M11: E2E e produção (planejada)
+
+- **Objetivo**: o fluxo do recrutador coberto por E2E e documentado para produção.
+- **Escopo**: E2E `/demo` → dashboard → board; `DEPLOY.md` e runbook (variável nova, como desligar, como conferir a limpeza).
+- **Dependências**: 11.3.
+- **DoD**: DoD-base.
+
 ## Sprint 15+ — Extensões futuras (pós-portfólio)
 
 Não planejadas em detalhe agora (evita over-engineering especulativo, `CLAUDE.md` §1.6); candidatas registradas para não serem esquecidas: integração com Slack (GitHub saiu desta lista e virou o M10, ADR-068), execução de tarefas por agente de código (direção registrada na ADR-071, depende do M10), colaboração em tempo real via WebSocket, papel `GUEST` completo, anexos de arquivo em UI (schema de `Attachment` já existe desde a Sprint 2, falta a feature), refinamento avançado da command palette (ex.: paginação de resultados, busca por label), página dedicada de notificações (hoje o popover do Topbar trunca nas 10 mais recentes, achado na auditoria de M2 fase 2 mas fora do escopo redefinido do milestone), app mobile, migrar `LabelsToolbar`/demais toolbars futuras para `SearchInput` (`shared/components/forms/SearchInput.tsx`, fundação da Sprint 8.5 ainda sem call site — fora do escopo da Sprint 13.5, que só corrigiu o reflow, não substituiu o markup de busca). Command palette em sua forma funcional básica deixou de estar nesta lista — entregue na Sprint 10/M2. Playwright/regressão visual automatizada (M4, ver ressalva da Sprint 11 acima) também deixa de ser "futuro distante" para virar candidato concreto do próximo milestone.

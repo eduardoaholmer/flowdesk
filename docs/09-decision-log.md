@@ -1798,3 +1798,57 @@ Migration puramente aditiva (`actor_id` passa de `NOT NULL` para `NULL`, coluna 
 **Alternativas descartadas**: (a) plano pago do Upstash (pay-as-you-go): resolve a cota, mas mantém o desperdício e o modo de falha "telemetria derruba a API"; (b) desligar o keep-alive: volta o cold start de ~1 min no login social e deixa o Supabase pausar de novo após 7 dias sem visitas.
 
 **Não alterado**: o rate limit (`RateLimitMiddleware`) continua falhando fechado se o Redis cair. Ali o Redis faz parte da segurança das rotas de autenticação, e liberar sem limite seria pior que responder erro.
+
+## ADR-078 — Demo pública: sandbox por visitante com expiração de 24h
+
+**Contexto**: o FlowDesk é peça de portfólio. Quem chega pelo currículo ou pelo portfólio (em geral recrutadores) não preenche cadastro, e um workspace vazio não mostra nada do produto. O pedido é um "login temporário" já populado, em um clique.
+
+**Decisão 1 — sandbox por visitante, não conta compartilhada**: cada `POST /demo/sessions` cria uma conta e um workspace próprios, populados, que expiram em 24h. Alternativas descartadas:
+- (a) conta demo compartilhada com senha no currículo: um visitante apaga ou bagunça os dados e o próximo encontra tudo quebrado, e a senha é pública;
+- (b) conta compartilhada só leitura (`GUEST`): segura, mas o visitante não cria issue nem arrasta card, que é justamente o que se quer mostrar;
+- (c) demo só no frontend com MSW: custo e abuso zero, mas não exercita o backend, que é metade do valor do portfólio, e obriga a manter handlers falsos em sincronia com a API.
+
+O isolamento multi-tenant que já existe (`workspace_id` em todo repository, `get_workspace_context`) é o que torna (a) desnecessário: para o backend, um sandbox é só mais um workspace.
+
+**Decisão 2 — `demo_expires_at` em `users` e em `workspaces`, não uma tabela própria**: "isto é demo?" é perguntado em todo request autenticado (`get_current_user`) e em toda checagem de permissão (`WorkspaceContext.workspace`). Os dois registros já estão carregados nesses pontos, então a coluna responde sem consulta extra; uma tabela `demo_sandboxes` exigiria join ou consulta a mais nos dois caminhos mais quentes da API. Nulo significa conta ou workspace real. Índice parcial em `workspaces.demo_expires_at` (onde não nulo) para o teto e a limpeza; `users` não precisa de índice porque a limpeza chega aos usuários pelos membros do workspace.
+
+**Decisão 3 — expiração fixa de 24h, conferida na autenticação**: 24h desde a criação, sem renovação por uso. Dá tempo de o recrutador voltar no dia seguinte sem acumular dados indefinidamente. A expiração é aplicada em dois pontos:
+- `get_current_user` recusa um usuário de demo expirado com o mesmo `invalid_token` de qualquer token inválido;
+- `AuthService.refresh` passa a carregar o usuário da sessão e recusa usuário inexistente, desativado ou de demo expirado. Antes, `refresh` emitia access token para um usuário desativado, que só era recusado na chamada seguinte; agora a recusa acontece já na renovação.
+
+Isso não depende da limpeza ter rodado: entre a expiração e a limpeza, os dados existem mas ninguém consegue acessá-los.
+
+**Decisão 4 — colegas fictícios por sandbox, com e-mail em `.invalid`**: o seed cria quatro colegas junto com o visitante, para que responsáveis, comentários e avatares pareçam um time real. São usuários de demo do próprio sandbox (mesmo `demo_expires_at`), não usuários globais compartilhados: o sandbox nasce e morre inteiro, sem estado comum entre visitantes e sem corrida de "get-or-create". Os e-mails usam o TLD reservado `.invalid` (RFC 2606) com um subdomínio por sandbox (`ana.ribeiro@demo-3fa9c1.flowdesk.invalid`): nunca entregáveis, únicos sem colidir entre sandboxes, e com a parte local servindo de handle de menção (`@ana.ribeiro`), que é como `CommentService` resolve menções. O `EmailStr` dos schemas de entrada recusa `.invalid`, então ninguém consegue sequer pedir redefinição de senha para essas contas. Contas de demo não têm senha (`password_hash` nulo), então também não entram por `/auth/login`.
+
+**Decisão 5 — ações bloqueadas no sandbox, pelo `PermissionService`**: algumas ações quebrariam a premissa de que o sandbox nasce e morre inteiro. Elas são negadas para qualquer papel (inclusive `OWNER`) e acima de qualquer override, com `DemoActionNotAllowedError` (403, `demo_action_not_allowed`), para o frontend poder explicar o motivo em vez de um "sem permissão" genérico:
+- `workspace.invite`: uma pessoa real entraria num workspace que será apagado;
+- `workspace.manage_integrations`: uma instalação real do GitHub App ficaria presa a um workspace efêmero, recebendo webhooks;
+- `workspace.delete`: beco sem saída, porque a conta demo não pode criar outro workspace;
+- `attachment.create`: a limpeza apaga linhas, não arquivos, e um upload público de 10 MB vira hospedagem de arquivo de terceiros.
+
+A regra mora em `PermissionService.can` (`DEMO_RESTRICTED_PERMISSIONS`), o único ponto de decisão de autorização (`CLAUDE.md` §10), e não em `if` nos services. O sinal de entrada é o workspace (`workspace.demo_expires_at`), não o usuário: a restrição protege o sandbox, seja quem for o membro.
+
+Duas ações não têm workspace no path e por isso ganham uma dependency própria em `core/authorization.py`, `require_full_account`, que recusa conta demo com o mesmo erro:
+- `POST /workspaces`: o workspace novo não seria demo, escaparia da limpeza e das restrições, e a limpeza do usuário quebraria por FK;
+- `POST /invitations/{token}/accept`: uma conta demo dentro de um workspace real quebraria a limpeza do usuário pelo mesmo motivo.
+
+Sair do workspace e transferir a propriedade continuam permitidos: são ações do próprio sandbox, e o pior caso é o visitante ficar sem workspace e gerar outra demo.
+
+**Decisão 6 — limpeza física e preguiçosa, sem agendador**: o roadmap não tem worker nem cron, e o plano free do Render não oferece cron. A cada `POST /demo/sessions`, antes de criar o sandbox novo, o service apaga até 20 sandboxes expirados. Os workspaces são reservados com `SELECT ... FOR UPDATE SKIP LOCKED`: duas criações simultâneas pegam conjuntos disjuntos e não brigam por lock.
+
+O delete é físico, exceção deliberada à regra de soft delete de `CLAUDE.md` §6: dado de sandbox não tem valor histórico nenhum, e manter linhas mortas só gasta os 500 MB do Supabase free. Como toda FK do schema é `RESTRICT`, a ordem dos deletes é uma lista explícita em `DemoRepository`, das folhas para a raiz. Um teste de integração lê `Base.metadata` e falha se uma tabela com FK para `workspaces` ou `users` não estiver na lista: uma feature futura que crie tabela nova não quebra a limpeza em silêncio. Usuários só são apagados se forem de demo (`demo_expires_at` não nulo), mesmo que apareçam como membros: uma conta real nunca é apagada pela limpeza.
+
+Sem limpeza agendada, sandboxes expirados podem ficar no banco até a próxima demo ser criada. Isso é aceitável: estão inacessíveis (Decisão 3), não contam para o teto e são limitados pelo volume de demos criadas.
+
+**Decisão 7 — teto global e rate limit por IP**: a proteção de armazenamento é o teto de sandboxes ativos (`DEMO_MAX_ACTIVE_SANDBOXES`, padrão 200, ~300 linhas cada). Passou dele, `POST /demo/sessions` responde 429 `demo_capacity_reached`. `0` desliga a demo sem deploy de código. A contagem não é atômica com a criação: duas criações simultâneas no limite podem passar dele por uma. É um teto de proteção, não uma cota contratual.
+
+O rate limit fica no `RateLimitMiddleware` com os outros, 20 por hora por IP. Os demais limites usam janela de 60s; este ganhou janela própria de uma hora, porque o que se quer limitar é o volume de sandboxes, não rajadas. **Limitação conhecida**: em produção o IP visto pelo backend ainda é o do proxy (limitação registrada nas ADR-063 e ADR-067), então hoje esse limite age como um limite quase global. 20/hora fica acima do pico realista de visitas de um portfólio, e ainda barra um loop ingênuo. Quando o IP real do cliente for resolvido, o limite passa a ser por visitante sem mudar código.
+
+**Decisão 8 — seed montado em memória e gravado em lote, não pelos services**: os dados do seed são declarativos (`features/demo/seed_data.py`), com datas relativas ao momento da criação ("criada há 9 dias", "vence em 2 dias"): um seed com datas fixas envelhece mal, e em dois meses tudo apareceria atrasado. Uma função pura (`seed.py`) monta o grafo de models com UUIDs gerados na aplicação, e `DemoRepository` grava tudo em um flush. Chamar `IssueService.create` etc. em laço daria centenas de idas ao banco, geraria notificações e atividade com o horário de agora (sem o histórico de dias atrás que faz o dashboard parecer vivo) e passaria por regras que o seed já respeita por construção. A função pura é testável sem banco: os testes unitários conferem as invariantes que os services garantiriam (números únicos, status do próprio workspace, responsável membro, um nível de sub-issue).
+
+**Decisão 9 — sessão emitida pelo `AuthService`**: o trecho "cria `Session` + refresh token + access token" estava duplicado em `login` e `login_with_oauth`. Virou `AuthService.open_session`, usado também pelo `DemoService`, que recebe o `AuthService` por injeção (mesmo padrão de `WorkspaceService` → `WorkflowStateService`). Os cookies saíram do router de auth para `features/auth/cookies.py`, para a rota de demo entregá-los igual ao login. A demo grava o cookie persistente ("lembrar de mim"), para o visitante conseguir voltar dentro das 24h.
+
+**Consequências**:
+- Contrato: `POST /api/v1/demo/sessions` (público) e `demo_expires_at` em `UserResponse` e `GET /users/me` (aditivo). Código de erro novo `demo_action_not_allowed` (403) e `demo_capacity_reached` (429).
+- O frontend esconde os controles das ações bloqueadas no sandbox, como a ADR-018 (Decisão 5) já faz por papel: é UX, não autorização.
+- Sandboxes expirados podem ficar no banco até a próxima criação (Decisão 6).
