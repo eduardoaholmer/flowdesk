@@ -56,6 +56,11 @@ services:
         value: local
       - key: MAIL_PROVIDER
         value: logging
+      # Teto de sandboxes ativos da demo pública (ADR-078). Cada sandbox ocupa poucas
+      # centenas de linhas; 200 cabe com folga em qualquer Postgres gratuito. `0` desliga
+      # a demo sem novo deploy de código (só reinício do serviço).
+      - key: DEMO_MAX_ACTIVE_SANDBOXES
+        value: "200"
       # Preenchidos manualmente no dashboard do Render após o deploy inicial
       # (segredos e URLs reais nunca vão para o repositório, ver CLAUDE.md §9/§11):
       - key: JWT_PRIVATE_KEY

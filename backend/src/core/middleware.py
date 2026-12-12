@@ -35,6 +35,7 @@ _OAUTH_CALLBACK_PATHS = {
     f"{_API_PREFIX}/integrations/github/setup",
 }
 _GITHUB_WEBHOOK_PATH = f"{_API_PREFIX}/webhooks/github"
+_DEMO_SESSIONS_PATH = f"{_API_PREFIX}/demo/sessions"
 _LOGIN_REGISTER_LIMIT = 5
 _REFRESH_LIMIT = 10
 _PASSWORD_RESET_LIMIT = 5
@@ -43,6 +44,11 @@ _GITHUB_WEBHOOK_LIMIT = 300
 _GENERAL_LIMIT = 300
 _UNAUTHENTICATED_LIMIT = 60
 _WINDOW_SECONDS = 60
+# Demo pública (ADR-078, Decisão 7): o que se limita é o volume de sandboxes criados,
+# não rajadas — janela de uma hora. Folgado de propósito: em produção o IP visto ainda
+# é o do proxy (ADR-063/067), e um limite apertado barraria visitantes reais juntos.
+_DEMO_SESSIONS_LIMIT = 20
+_DEMO_SESSIONS_WINDOW_SECONDS = 60 * 60
 
 # Sondas de orquestrador/monitor (Render, UptimeRobot) chegam a cada poucos segundos,
 # 24/7: registrá-las em `/metrics` gastava ~6 comandos Redis por sonda e esgotou a cota
@@ -182,6 +188,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     - `POST /webhooks/github` (Sprint 10.2): 300/min por IP, numa chave própria —
       sem ela, cairia no limite de 60/min das rotas sem Bearer, que uma rajada de
       eventos do GitHub estoura. Só um freio grosseiro: a proteção real é o HMAC.
+    - `POST /demo/sessions` (Sprint 11.2): 20/hora por IP — cada chamada cria um
+      sandbox inteiro. O teto global de sandboxes ativos (`DemoService`) é a proteção
+      de armazenamento; este limite só impede um cliente de esgotá-lo sozinho.
     - Demais rotas de `/api/v1` com Bearer decodificável: 300/min por usuário.
     - Demais rotas de `/api/v1` sem Bearer decodificável (ausente, malformado,
       expirado): 60/min por IP — antes esta chamada simplesmente não era limitada
@@ -200,8 +209,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         rule = self._resolve_rule(request)
         if rule is not None:
-            key, limit = rule
-            result = await check_rate_limit(key, limit=limit, window_seconds=_WINDOW_SECONDS)
+            key, limit, window_seconds = rule
+            result = await check_rate_limit(key, limit=limit, window_seconds=window_seconds)
             if not result.allowed:
                 response = error_response(
                     code="rate_limited",
@@ -214,29 +223,33 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
     @staticmethod
-    def _resolve_rule(request: Request) -> tuple[str, int] | None:
+    def _resolve_rule(request: Request) -> tuple[str, int, int] | None:
+        """`(chave, limite, janela em segundos)` da regra que se aplica, ou `None`."""
         path = request.url.path
         client_ip = request.client.host if request.client else "unknown"
 
         if request.method == "POST" and path in _LOGIN_REGISTER_PATHS:
-            return f"ip:{client_ip}:{path}", _LOGIN_REGISTER_LIMIT
+            return f"ip:{client_ip}:{path}", _LOGIN_REGISTER_LIMIT, _WINDOW_SECONDS
 
         if request.method == "POST" and path in _PASSWORD_RESET_PATHS:
-            return f"ip:{client_ip}:{path}", _PASSWORD_RESET_LIMIT
+            return f"ip:{client_ip}:{path}", _PASSWORD_RESET_LIMIT, _WINDOW_SECONDS
 
         if request.method == "POST" and path == _REFRESH_PATH:
             refresh_cookie = request.cookies.get("refresh_token")
             identity = hash_refresh_token(refresh_cookie) if refresh_cookie else client_ip
-            return f"refresh:{identity}", _REFRESH_LIMIT
+            return f"refresh:{identity}", _REFRESH_LIMIT, _WINDOW_SECONDS
 
         if request.method == "GET" and path in _OAUTH_LOGIN_PATHS:
-            return f"ip:{client_ip}:{path}", _LOGIN_REGISTER_LIMIT
+            return f"ip:{client_ip}:{path}", _LOGIN_REGISTER_LIMIT, _WINDOW_SECONDS
 
         if request.method == "GET" and path in _OAUTH_CALLBACK_PATHS:
-            return f"ip:{client_ip}:{path}", _OAUTH_CALLBACK_LIMIT
+            return f"ip:{client_ip}:{path}", _OAUTH_CALLBACK_LIMIT, _WINDOW_SECONDS
 
         if request.method == "POST" and path == _GITHUB_WEBHOOK_PATH:
-            return f"ip:{client_ip}:{path}", _GITHUB_WEBHOOK_LIMIT
+            return f"ip:{client_ip}:{path}", _GITHUB_WEBHOOK_LIMIT, _WINDOW_SECONDS
+
+        if request.method == "POST" and path == _DEMO_SESSIONS_PATH:
+            return f"ip:{client_ip}:{path}", _DEMO_SESSIONS_LIMIT, _DEMO_SESSIONS_WINDOW_SECONDS
 
         if path.startswith(_API_PREFIX):
             auth_header = request.headers.get("authorization", "")
@@ -245,8 +258,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 try:
                     claims = decode_access_token(token, get_settings())
                 except InvalidTokenError:
-                    return f"ip:{client_ip}:unauthenticated", _UNAUTHENTICATED_LIMIT
-                return f"user:{claims.sub}", _GENERAL_LIMIT
-            return f"ip:{client_ip}:unauthenticated", _UNAUTHENTICATED_LIMIT
+                    return (
+                        f"ip:{client_ip}:unauthenticated",
+                        _UNAUTHENTICATED_LIMIT,
+                        _WINDOW_SECONDS,
+                    )
+                return f"user:{claims.sub}", _GENERAL_LIMIT, _WINDOW_SECONDS
+            return f"ip:{client_ip}:unauthenticated", _UNAUTHENTICATED_LIMIT, _WINDOW_SECONDS
 
         return None

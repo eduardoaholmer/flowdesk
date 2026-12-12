@@ -150,6 +150,11 @@ class Settings(BaseSettings):
     # CPU antes de a assinatura ser recusada. Eventos de PR têm dezenas de KB.
     github_webhook_max_body_bytes: int = 1024 * 1024
 
+    # Demo pública (ADR-078, Decisão 7): teto de sandboxes ativos ao mesmo tempo —
+    # a proteção de armazenamento da demo (~300 linhas por sandbox). `0` desliga a
+    # demo sem mudar código: toda criação responde `demo_capacity_reached`.
+    demo_max_active_sandboxes: int = Field(default=200, ge=0)
+
     @field_validator("database_url")
     @classmethod
     def _normalize_database_url_driver(cls, value: str) -> str:

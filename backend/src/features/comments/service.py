@@ -21,7 +21,9 @@ from src.features.workspaces.repository import WorkspaceRepositoryProtocol
 # não são únicos, e-mail já é a identidade única do sistema (`docs/03-database.md`
 # §8). Evita precisar de uma UI de autocomplete nesta sprint (fora de escopo,
 # "arquitetura preparada" — ver ADR-013) sem introduzir ambiguidade de match.
-_MENTION_RE = re.compile(r"@([A-Za-z0-9._%+-]+)")
+# Pública (com `comment_preview`) desde a Sprint 11.2: o seed da demo pública
+# (`features/demo/seed.py`) resolve menções e monta notificações com as mesmas regras.
+MENTION_RE = re.compile(r"@([A-Za-z0-9._%+-]+)")
 _PREVIEW_LENGTH = 140
 # Teto de membros considerados na resolução de menções por comentário — uma
 # única query (`list_members`), não uma por menção (evita N+1). Suficiente
@@ -31,7 +33,7 @@ _PREVIEW_LENGTH = 140
 _MENTION_MEMBER_LOOKUP_LIMIT = 200
 
 
-def _preview(body: str) -> str:
+def comment_preview(body: str) -> str:
     stripped = body.strip()
     if len(stripped) <= _PREVIEW_LENGTH:
         return stripped
@@ -96,7 +98,7 @@ class CommentService:
             issue_id,
             current_user.id,
             "comment.created",
-            new_value=_preview(comment.body),
+            new_value=comment_preview(comment.body),
         )
         return comment
 
@@ -122,7 +124,7 @@ class CommentService:
             resource_owner_id=comment.author_id,
         )
 
-        old_preview = _preview(comment.body)
+        old_preview = comment_preview(comment.body)
         comment.body = payload.body
         mentioned_ids = await self._resolve_mentions(workspace_id, payload.body)
         await self._comment_repo.replace_mentions(comment.id, mentioned_ids)
@@ -135,7 +137,7 @@ class CommentService:
             acting.member.user_id,
             "comment.updated",
             old_value=old_preview,
-            new_value=_preview(comment.body),
+            new_value=comment_preview(comment.body),
         )
         return comment
 
@@ -154,7 +156,7 @@ class CommentService:
             comment.issue_id,
             acting.member.user_id,
             "comment.deleted",
-            old_value=_preview(comment.body),
+            old_value=comment_preview(comment.body),
         )
 
     async def _get_active_issue(self, workspace_id: uuid.UUID, issue_id: uuid.UUID) -> Issue:
@@ -170,7 +172,7 @@ class CommentService:
         return comment
 
     async def _resolve_mentions(self, workspace_id: uuid.UUID, body: str) -> list[uuid.UUID]:
-        tokens = {match.group(1).lower() for match in _MENTION_RE.finditer(body)}
+        tokens = {match.group(1).lower() for match in MENTION_RE.finditer(body)}
         if not tokens:
             return []
 
@@ -205,7 +207,7 @@ class CommentService:
                     "issue_identifier": issue.identifier,
                     "comment_id": str(comment.id),
                     "actor_name": current_user.name,
-                    "preview": _preview(comment.body),
+                    "preview": comment_preview(comment.body),
                 },
             )
 

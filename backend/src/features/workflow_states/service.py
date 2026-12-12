@@ -8,7 +8,7 @@ from src.features.workflow_states.exceptions import (
     WorkflowStateNameTakenError,
     WorkflowStateNotFoundError,
 )
-from src.features.workflow_states.models import WorkflowState
+from src.features.workflow_states.models import WorkflowState, WorkflowStateCategory
 from src.features.workflow_states.repository import WorkflowStateRepositoryProtocol
 from src.features.workflow_states.schemas import (
     WorkflowStateCreateRequest,
@@ -17,13 +17,15 @@ from src.features.workflow_states.schemas import (
     WorkflowStateView,
 )
 
-_DEFAULT_SEED: tuple[tuple[str, str, bool], ...] = (
-    ("Backlog", "BACKLOG", True),
-    ("Todo", "UNSTARTED", False),
-    ("In Progress", "STARTED", False),
-    ("In Review", "STARTED", False),
-    ("Done", "COMPLETED", False),
-    ("Canceled", "CANCELED", False),
+# `(nome, categoria, is_default)` na ordem do board. Público desde a Sprint 11.2: o
+# seed da demo pública (`features/demo/seed.py`) monta o mesmo conjunto em memória.
+DEFAULT_WORKFLOW_STATES: tuple[tuple[str, WorkflowStateCategory, bool], ...] = (
+    ("Backlog", WorkflowStateCategory.BACKLOG, True),
+    ("Todo", WorkflowStateCategory.UNSTARTED, False),
+    ("In Progress", WorkflowStateCategory.STARTED, False),
+    ("In Review", WorkflowStateCategory.STARTED, False),
+    ("Done", WorkflowStateCategory.COMPLETED, False),
+    ("Canceled", WorkflowStateCategory.CANCELED, False),
 )
 
 
@@ -35,7 +37,7 @@ class WorkflowStateService:
         """Chamado por `WorkspaceService.create` — todo workspace novo nasce com
         os mesmos 6 status que eram o enum fixo antes da Sprint 9.2, para que a
         experiência inicial não mude (ver ADR-056). Editáveis a partir daqui."""
-        for position, (name, category, is_default) in enumerate(_DEFAULT_SEED):
+        for position, (name, category, is_default) in enumerate(DEFAULT_WORKFLOW_STATES):
             await self._repo.create(
                 WorkflowState(
                     workspace_id=workspace_id,

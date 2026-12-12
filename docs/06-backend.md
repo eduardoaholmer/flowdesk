@@ -121,6 +121,7 @@ Ver `CLAUDE.md` §9 para o padrão. Implementação: `structlog` configurado em 
 | `SMTP_FROM_EMAIL` | condicional | — | Obrigatório quando `MAIL_PROVIDER=smtp`. |
 | `SMTP_USE_TLS` | não | `true` | Liga/desliga STARTTLS (desligar só para um servidor de teste local, ex. MailHog). |
 | `FRONTEND_BASE_URL` | não | `http://localhost:5173` | Base do link de reset de senha enviado por e-mail (`{FRONTEND_BASE_URL}/reset-password/{token}`). |
+| `DEMO_MAX_ACTIVE_SANDBOXES` | não | `200` | Teto de sandboxes ativos da demo pública (Sprint 11.2, ADR-078). Acima dele, `POST /demo/sessions` responde `429 demo_capacity_reached`; `0` desliga a demo. |
 
 ## 11. Projetos (implementação, Sprint 6)
 
@@ -153,3 +154,13 @@ Ver `CLAUDE.md` §9 para o padrão. Implementação: `structlog` configurado em 
 - `p95` é calculado em leitura (`core/metrics.py::get_metrics_snapshot`) sobre no máximo 1000 amostras recentes por endpoint (lista Redis capada via `RPUSH`+`LTRIM`) — uma janela móvel aproximada, não uma janela por tempo fixa nem um histograma. Contagens de requisição/5xx são cumulativas desde a última vez que o Redis foi limpo/reiniciado.
 - `core/metrics.py::increment_counter` (Sprint 10.2, ADR-073) — contador de evento de negócio exposto em `GET /metrics` sob `counters`, ao lado das métricas por endpoint. Primeiro uso: entregas do webhook do GitHub por evento e resultado (`github_webhook.installation.PROCESSED`, `github_webhook.other.IGNORED`, `...DUPLICATE`). Quem chama mantém o nome num conjunto fechado (eventos não tratados viram `other`): cada nome distinto é uma chave Redis permanente.
 - `core/redis_client.py::get_redis()` — cliente Redis com escopo por event loop, extraído de `core/rate_limit.py` nesta sprint quando `core/metrics.py` passou a precisar do mesmo cliente; `rate_limit.py` foi atualizado para importar em vez de duplicar.
+
+## 15. Demo pública (implementação, Sprint 11.2)
+
+`features/demo/` segue o mesmo esqueleto das outras features, com uma peça a mais: o seed.
+
+- `seed_data.py`: só dados (pessoas, labels, projetos, issues, comentários), referenciados entre si por `ref` e com datas relativas ("criada há 12 dias"). Trocar o tema da demo é editar este arquivo.
+- `seed.py`: `build_sandbox(now, token, expires_at)` monta o grafo de models em memória, sem I/O, aplicando as mesmas regras do app (número de issue na ordem de criação, timeline com `issue.created`/`label.added`/`issue.status_changed`, menções resolvidas por `MENTION_RE` e notificações só para quem as receberia). Reaproveita `DEFAULT_WORKFLOW_STATES` e `comment_preview`, públicos desde esta sprint, em vez de duplicá-los.
+- `repository.py`: `insert_sandbox` (inserção em etapas, uma por nível de FK), `count_active`, `claim_expired` (`FOR UPDATE SKIP LOCKED`) e `purge` (DELETE por tabela, na ordem de `WORKSPACE_PURGE_STEPS` e `USER_PURGE_STEPS`). `tests/unit/features/demo/test_purge_plan.py` compara essa ordem com o metadata.
+- `service.py`: `DemoService.create_session` purga até 20 expirados, confere o teto, insere o sandbox e abre a sessão pelo `AuthService.open_session`, o mesmo passo do login.
+- `router.py`: `POST /demo/sessions`, com os cookies de `features/auth/cookies.py` (extraídos do router de auth nesta sprint para serem usados pelos dois routers).

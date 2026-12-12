@@ -815,7 +815,7 @@ Ordem das sub-sprints: a conta demo e suas restrições (11.1) existem e são te
   - O contrato de cada ação bloqueada é exercido pela Sprint 11.2, que cria o sandbox pela rota real.
   - `docs/03-database.md` (§6.13, índice, migration 34), `docs/04-api-design.md` (§2.1, §3, §11) e `docs/07-security.md` (§8.8) atualizados.
 
-### Sprint 11.2 — M11: `POST /demo/sessions` (planejada)
+### Sprint 11.2 — M11: `POST /demo/sessions` (concluída)
 
 - **Objetivo**: um clique cria um sandbox populado e devolve uma sessão pronta, com limpeza automática dos expirados.
 - **Escopo (backend)**:
@@ -825,6 +825,11 @@ Ordem das sub-sprints: a conta demo e suas restrições (11.1) existem e são te
   - Teto de sandboxes ativos (`DEMO_MAX_ACTIVE_SANDBOXES`, `0` desliga a demo) e rate limit por IP de 20/hora.
 - **Dependências**: 11.1.
 - **DoD**: DoD-base + teste que confere a cobertura da limpeza contra todas as tabelas com FK para `workspaces`/`users`.
+- **Entregue**:
+  - Sandbox "Pulso" (time de produto de um app de agendamento para clínicas): visitante `OWNER` + 4 colegas, 4 projetos, 8 labels, 33 issues (6 sub-issues), 15 comentários e 9 notificações para o visitante (5 não lidas). Criação em ~0,3 s no ambiente local.
+  - `DEFAULT_WORKFLOW_STATES`, `MENTION_RE` e `comment_preview` viraram públicos para o seed seguir as mesmas regras do app; cookies de sessão extraídos para `features/auth/cookies.py`.
+  - 49 testes novos (seed, plano de purga contra o metadata, service com fakes, repository contra Postgres, contrato da rota, inclusive expiração seguida de purga). Suíte: 746 passed.
+  - `docs/04-api-design.md` (§2.2, §11), `docs/06-backend.md` (§10, §15), `docs/07-security.md` (§6, §8.8), `backend/.env.example` e `render.yaml` atualizados.
 
 ### Sprint 11.3 — M11: `/demo`, banner e UI de sandbox (planejada)
 
