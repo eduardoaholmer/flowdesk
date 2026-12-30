@@ -7,6 +7,13 @@ versionados — o desenvolvimento acontece diretamente em `main`, sprint a sprin
 
 ## [Unreleased]
 
+### Demonstração sem conta (ADR-078)
+
+- "Ver demonstração" na tela de login e o endereço direto `/demo` abrem o app com dados
+  inventados, respondidos no próprio navegador, sem conta e sem chamar o backend.
+- Tela inicial do workspace deixa de passar da borda em telas estreitas.
+- Saudação do login passa a ser neutra ("Boas-vindas de volta").
+
 ### Milestone 2 — Product Completeness (concluído, ADR-023)
 
 Com as Sprints 12.1–12.6 (fase 2) completas, o usuário aprovou explicitamente o fechamento

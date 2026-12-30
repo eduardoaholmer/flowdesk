@@ -37,7 +37,7 @@ export function DashboardView({
 
       <QuickActions workspaceId={workspaceId} />
 
-      <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[3fr_2fr]">
         <div className="flex flex-col gap-4">
           <MyIssuesWidget workspaceId={workspaceId} workspaceSlug={workspaceSlug} userId={userId} />
           <ActiveProjectsWidget workspaceId={workspaceId} workspaceSlug={workspaceSlug} />
