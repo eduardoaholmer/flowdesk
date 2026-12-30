@@ -10,6 +10,8 @@ todo o desenvolvimento.
 
 ## Demo
 
+Demonstração sem conta, com dados inventados: **https://flowdesk.eduardoaholmer.dev/demo**
+
 Aplicação publicada em **https://flowdesk.eduardoaholmer.dev** (frontend na Vercel, backend no
 Render, Postgres no Supabase, Redis no Upstash). Detalhes de infraestrutura e valores reais de
 configuração em [`DEPLOY.md`](./DEPLOY.md).

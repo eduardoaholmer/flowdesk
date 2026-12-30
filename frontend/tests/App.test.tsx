@@ -17,6 +17,8 @@ describe("App", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Bem-vinda de volta" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Boas-vindas de volta" }),
+    ).toBeInTheDocument();
   });
 });

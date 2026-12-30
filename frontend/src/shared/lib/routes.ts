@@ -14,6 +14,7 @@ export const routePatterns = {
   labels: "/w/:workspaceSlug/labels",
   settings: "/w/:workspaceSlug/settings",
   invitationAccept: "/invitations/:token/accept",
+  demo: "/demo",
   resetPassword: "/reset-password/:token",
   githubCallback: "/integrations/github/callback",
 } as const;

@@ -1,5 +1,7 @@
 import { Outlet } from "react-router-dom";
 
+import { DemoBanner } from "@/features/demo/components/DemoBanner";
+import { isDemoActive } from "@/features/demo/session";
 import { CreateIssueDialog } from "@/features/issues/components/CreateIssueDialog";
 import { CreateWorkspaceDialog } from "@/features/workspaces/components/CreateWorkspaceDialog";
 import { useWorkspace } from "@/features/workspaces/useWorkspace";
@@ -20,6 +22,7 @@ export function AppLayout() {
 
   return (
     <div className="flex h-screen flex-col">
+      {isDemoActive() && <DemoBanner />}
       <Topbar />
       <div className="flex flex-1 overflow-hidden">
         <Sidebar />

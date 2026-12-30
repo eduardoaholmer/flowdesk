@@ -22,6 +22,7 @@ import { AppLayout } from "@/shared/components/layout/AppLayout";
 import { RequireAuth } from "@/shared/components/RequireAuth";
 import { PageSkeleton } from "@/shared/components/skeletons/PageSkeleton";
 import { routePatterns } from "@/shared/lib/routes";
+import { DemoPage } from "@/pages/DemoPage";
 import { HomePage } from "@/pages/HomePage";
 import { LoginPage } from "@/pages/LoginPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
@@ -33,6 +34,7 @@ function withPageSuspense(element: ReactNode) {
 
 export const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
+  { path: routePatterns.demo, element: <DemoPage /> },
   { path: "/oauth/callback", element: withPageSuspense(<OAuthCallbackPage />) },
   {
     path: routePatterns.githubCallback,

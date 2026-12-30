@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Play } from "lucide-react";
 import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { Link, useNavigate } from "react-router-dom";
@@ -12,6 +13,7 @@ import { Label } from "@/shared/components/ui/label";
 import { PasswordInput } from "@/shared/components/forms/PasswordInput";
 import { GitHubIcon, GoogleIcon } from "@/shared/components/icons/ProviderIcons";
 import { cn } from "@/shared/lib/utils";
+import { routePatterns } from "@/shared/lib/routes";
 import { useAuthStore } from "@/shared/stores/authStore";
 
 import { login, oauthLoginUrl, register as registerUser } from "../api";
@@ -222,7 +224,7 @@ function RegisterTab({ onRegistered }: { onRegistered: (email: string) => void }
 }
 
 const COPY = {
-  login: { title: "Bem-vinda de volta", subtitle: "Entre para ver o estado real do trabalho." },
+  login: { title: "Boas-vindas de volta", subtitle: "Entre para ver o estado real do trabalho." },
   register: {
     title: "Crie sua conta",
     subtitle: "Da conta à primeira issue em menos de dois minutos.",
@@ -237,6 +239,15 @@ export function LoginForm({ redirectTo = "/" }: { redirectTo?: string }) {
       <div className="text-center">
         <h1 className="font-heading text-2xl font-semibold tracking-tight">{COPY[mode].title}</h1>
         <p className="mt-1.5 text-sm text-t2">{COPY[mode].subtitle}</p>
+      </div>
+      <div className="flex flex-col gap-1.5 text-center">
+        <Button asChild variant="outline" className="w-full">
+          <Link to={routePatterns.demo}>
+            <Play className="size-4" />
+            Ver demonstração
+          </Link>
+        </Button>
+        <p className="text-xs text-t3">Sem criar conta, com dados inventados.</p>
       </div>
       <div className="rounded-xl border border-border bg-panel p-6 shadow-sm">
         <div className="mb-4 flex gap-1 rounded-lg bg-muted p-1">

@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 
+import { isDemoActive } from "@/features/demo/session";
 import { useLocalStorage } from "@/shared/hooks/useLocalStorage";
 
 export interface RecentCommand {
@@ -9,12 +10,17 @@ export interface RecentCommand {
 }
 
 const STORAGE_KEY = "flowdesk:command-palette:recent";
+/** Separado para os destinos da demonstração não aparecerem na conta de verdade. */
+const DEMO_STORAGE_KEY = `${STORAGE_KEY}:demo`;
 const MAX_RECENT = 5;
 
 /** Só rastreia destinos de navegação (têm `to`) — uma ação pura (tema, logout)
  * não é algo que faça sentido "revisitar". */
 export function useRecentCommands() {
-  const [recent, setRecent] = useLocalStorage<RecentCommand[]>(STORAGE_KEY, []);
+  const [recent, setRecent] = useLocalStorage<RecentCommand[]>(
+    isDemoActive() ? DEMO_STORAGE_KEY : STORAGE_KEY,
+    [],
+  );
 
   const addRecent = useCallback(
     (entry: RecentCommand) => {

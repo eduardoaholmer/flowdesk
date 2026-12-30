@@ -1,7 +1,9 @@
 import { useEffect, type ReactNode } from "react";
 
+import { endDemo, shouldResumeDemo, startDemo } from "@/features/demo/session";
 import { hasSessionCookie, isAuthRejection, refreshAccessToken } from "@/shared/lib/httpClient";
 import { ErrorState } from "@/shared/components/feedback/ErrorState";
+import { routePatterns } from "@/shared/lib/routes";
 import { useAuthStore } from "@/shared/stores/authStore";
 
 /**
@@ -23,6 +25,19 @@ export function AuthBootstrap({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (bootstrapStatus !== "initializing") return;
+
+    // A demonstração (ADR-078) não fala com o servidor: confirmar a sessão antes
+    // dela só faria a pessoa esperar por uma resposta que não será usada.
+    const { pathname } = window.location;
+    if (pathname === routePatterns.demo) {
+      setBootstrapped();
+      return;
+    }
+    if (shouldResumeDemo(pathname)) {
+      startDemo().catch(endDemo).finally(setBootstrapped);
+      return;
+    }
+    endDemo();
 
     if (!hasSessionCookie()) {
       setBootstrapped();

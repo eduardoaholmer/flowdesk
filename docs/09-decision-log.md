@@ -1798,3 +1798,17 @@ Migration puramente aditiva (`actor_id` passa de `NOT NULL` para `NULL`, coluna 
 **Alternativas descartadas**: (a) plano pago do Upstash (pay-as-you-go): resolve a cota, mas mantém o desperdício e o modo de falha "telemetria derruba a API"; (b) desligar o keep-alive: volta o cold start de ~1 min no login social e deixa o Supabase pausar de novo após 7 dias sem visitas.
 
 **Não alterado**: o rate limit (`RateLimitMiddleware`) continua falhando fechado se o Redis cair. Ali o Redis faz parte da segurança das rotas de autenticação, e liberar sem limite seria pior que responder erro.
+
+## ADR-078 — Demonstração sem conta, respondida no próprio navegador
+
+**Contexto**: o endereço público abre na tela de login. Quem chega por um link de divulgação precisava criar conta para ver qualquer coisa do produto.
+
+**Decisão**:
+1. "Ver demonstração" na tela de login e um endereço direto, `/demo`, abrem o app com dois workspaces de dados inventados (`frontend/src/features/demo`).
+2. A demonstração troca o `adapter` do `httpClient` por um que responde em memória no formato da API. As telas, os hooks e as chamadas são os mesmos do app; só a origem das respostas muda. O código é um chunk à parte, baixado só por quem abre a demonstração.
+3. Rota sem resposta definida devolve 403 com uma mensagem de "desligado na demonstração". Uma rota nova da API nasce desligada ali, em vez de escapar para o servidor real.
+4. A demonstração vale para a aba (`sessionStorage`) e só é retomada após um reload em telas `/w/...`. Convite, redefinição de senha e volta do login social sempre usam o servidor real. Sair recarrega a página, então nada da demonstração fica em memória.
+
+**Alternativas descartadas**: (a) conta compartilhada no backend real: qualquer visitante alteraria o que o próximo vê, exigiria limpeza periódica e gastaria cota de Redis/Postgres; (b) MSW em produção: exige service worker público e leva uma dependência de teste para o bundle; (c) landing page: explica o produto, mas não deixa usar.
+
+**Consequência**: a demonstração não aplica RBAC (a pessoa é `OWNER` nos dois workspaces) nem valida como o backend. Mudança de contrato em `docs/04-api-design.md` que afete as telas precisa ser refletida em `features/demo/server.ts`; os tipos de cada feature são compartilhados.
